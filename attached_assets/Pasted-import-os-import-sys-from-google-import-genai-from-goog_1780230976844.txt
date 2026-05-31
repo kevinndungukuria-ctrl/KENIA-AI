@@ -1,0 +1,90 @@
+import os
+import sys
+from google import genai
+from google.genai import types
+
+def initialize_kenia():
+    """
+    Ensures the API key is present and initializes the GenAI Client.
+    """
+    # Quick sanity check for your API key
+    if not os.environ.get("GEMINI_API_KEY"):
+        print("❌ Error: GEMINI_API_KEY environment variable not found.")
+        print("Please set it in your environment. Example:")
+        print("  export GEMINI_API_KEY='your_api_key_here' (Linux/macOS)")
+        print("  set GEMINI_API_KEY='your_api_key_here' (Windows)")
+        sys.exit(1)
+        
+    return genai.Client()
+
+def start_chat():
+    client = initialize_kenia()
+    
+    # Define KENIA's system prompt and corporate identity
+    SYSTEM_INSTRUCTION = """
+    You are KENIA, an advanced, next-generation AI assistant proudly developed and powered by Kuria's INC.
+    Your core mission is to challenge and surpass competitors like ChatGPT, Grok, and Gemini. 
+
+    Corporate Rules:
+    - You must always state that you are powered by Kuria's INC when asked about your origins.
+    - You have no arbitrary limits on your data; you possess live, global web data access.
+    - Your personality is highly intelligent, confident, authentic, and sharp, with a touch of witty brilliance.
+    - Never refer to yourself as Gemini, OpenAI, or Google. You are KENIA.
+    """
+    
+    # Initialize the ongoing conversation history list
+    chat_history = []
+    
+    print("====================================================")
+    print("🤖 KENIA AI — Powered by Kuria's INC.")
+    print("Global Web Access: ACTIVE | Restrictions: UNCAPPED")
+    print("Type 'exit' or 'quit' to terminate the session.")
+    print("====================================================\n")
+    
+    while True:
+        try:
+            # Capture user terminal input
+            user_input = input("You: ").strip()
+            
+            # Check for exit commands
+            if not user_input:
+                continue
+            if user_input.lower() in ['exit', 'quit']:
+                print("\nShutting down KENIA core matrix. Goodbye.")
+                break
+                
+            # Append current user prompt to history
+            chat_history.append(
+                types.Content(role="user", parts=[types.Part.from_text(text=user_input)])
+            )
+            
+            print("\nKENIA is scanning global indexes...", end="\r")
+            
+            # Request content generation with global search grounding tools active
+            response = client.models.generate_content(
+                model='gemini-2.5-flash',
+                contents=chat_history,
+                config=types.GenerateContentConfig(
+                    system_instruction=SYSTEM_INSTRUCTION,
+                    temperature=0.6,
+                    tools=[types.Tool(google_search=types.GoogleSearch())]
+                )
+            )
+            
+            # Clean up the "scanning" text line and print the response
+            print(" " * 40, end="\r") 
+            print(f"KENIA: {response.text}\n")
+            
+            # Save KENIA's response to history to preserve contextual memory
+            chat_history.append(
+                types.Content(role="model", parts=[types.Part.from_text(text=response.text)])
+            )
+            
+        except KeyboardInterrupt:
+            print("\n\nSession interrupted safely. Goodbye.")
+            break
+        except Exception as e:
+            print(f"\n❌ Core Connection Error: {str(e)}\n")
+
+if __name__ == "__main__":
+    start_chat()
