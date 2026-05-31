@@ -1,0 +1,15 @@
+{
+  "name": "kenia-cloudflare",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "node build.mjs",
+    "deploy": "node build.mjs && wrangler pages deploy dist",
+    "db:init": "wrangler d1 execute kenia-db --file=schema.sql --remote",
+    "db:init:local": "wrangler d1 execute kenia-db --file=schema.sql --local"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20241205.0",
+    "wrangler": "^3.95.0"
+  }
+}

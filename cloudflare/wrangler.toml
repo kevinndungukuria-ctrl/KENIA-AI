@@ -1,0 +1,9 @@
+name = "kenia-ai"
+pages_build_output_dir = "dist"   # points at the dist/ folder you create below
+compatibility_date = "2024-09-23"
+compatibility_flags = ["nodejs_compat"]
+
+[[d1_databases]]
+binding      = "DB"        # env.DB in the Pages Function
+database_name = "kenia-db"
+database_id  = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
