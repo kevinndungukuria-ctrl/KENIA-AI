@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useCallback } from "react";
 import {
   useGetGeminiConversation,
   useCreateGeminiConversation,
@@ -6,9 +6,8 @@ import {
   getGetGeminiConversationQueryKey,
 } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Send, Zap, Paperclip, X, Image as ImageIcon } from "lucide-react";
+import { Send, Zap, Paperclip, X, Image as ImageIcon, Mic, MicOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -21,21 +20,23 @@ interface ChatAreaProps {
 const UI_TEXT: Record<string, Record<string, string>> = {
   en: {
     welcome: "Welcome to KENIA",
-    subtitle: "Powered by Kuria's INC. Your next-gen intelligence cockpit is ready.",
+    subtitle: "Next-gen intelligence cockpit. Ask anything.",
     placeholder: "Start a new conversation...",
-    inputPlaceholder: "Type your message...",
+    inputPlaceholder: "Type or speak your message...",
     you: "You",
     attach: "Attach image",
     imageAttached: "Image attached",
+    listening: "Listening...",
   },
   sw: {
     welcome: "Karibu KENIA",
-    subtitle: "Inayoendeshwa na Kuria's INC. Kituo chako cha akili ya kizazi kipya kiko tayari.",
+    subtitle: "Kituo cha akili ya kizazi kipya. Uliza chochote.",
     placeholder: "Anza mazungumzo mapya...",
-    inputPlaceholder: "Andika ujumbe wako...",
+    inputPlaceholder: "Andika au sema ujumbe wako...",
     you: "Wewe",
     attach: "Ambatisha picha",
     imageAttached: "Picha imeambatishwa",
+    listening: "Inasikia...",
   },
 };
 
@@ -46,14 +47,28 @@ interface AttachedImage {
   name: string;
 }
 
+// Speed badge shown during streaming
+function SpeedBadge({ tokensStreamed }: { tokensStreamed: number }) {
+  return (
+    <div className="flex items-center gap-1 text-[10px] font-mono text-primary/70 px-2 py-0.5 rounded-full border border-primary/20 bg-primary/5">
+      <span className="inline-block w-1.5 h-1.5 rounded-full bg-primary animate-ping" />
+      <span>{tokensStreamed} tokens</span>
+      <span className="text-muted-foreground">· Flash</span>
+    </div>
+  );
+}
+
 export default function ChatArea({ conversationId, onConversationCreated, language }: ChatAreaProps) {
   const queryClient = useQueryClient();
   const [input, setInput] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
   const [streamedContent, setStreamedContent] = useState("");
+  const [streamedTokens, setStreamedTokens] = useState(0);
   const [attachedImage, setAttachedImage] = useState<AttachedImage | null>(null);
+  const [isListening, setIsListening] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const recognitionRef = useRef<any>(null);
   const t = UI_TEXT[language] ?? UI_TEXT.en;
 
   const { data: conversation, isLoading } = useGetGeminiConversation(conversationId || 0, {
@@ -71,19 +86,50 @@ export default function ChatArea({ conversationId, onConversationCreated, langua
     }
   }, [conversation?.messages, streamedContent, isStreaming]);
 
+  // Voice input setup
+  const startVoice = useCallback(() => {
+    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SpeechRecognition) return;
+
+    const recognition = new SpeechRecognition();
+    recognition.lang = language === "sw" ? "sw-KE" : "en-US";
+    recognition.continuous = false;
+    recognition.interimResults = true;
+
+    recognition.onstart = () => setIsListening(true);
+    recognition.onend = () => setIsListening(false);
+    recognition.onresult = (e: any) => {
+      const transcript = Array.from(e.results)
+        .map((r: any) => r[0].transcript)
+        .join("");
+      setInput(transcript);
+    };
+
+    recognition.start();
+    recognitionRef.current = recognition;
+  }, [language]);
+
+  const stopVoice = useCallback(() => {
+    recognitionRef.current?.stop();
+    setIsListening(false);
+  }, []);
+
+  const toggleVoice = () => {
+    if (isListening) stopVoice();
+    else startVoice();
+  };
+
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
     reader.onload = (ev) => {
       const dataUrl = ev.target?.result as string;
-      // dataUrl = "data:<mimeType>;base64,<data>"
       const [meta, base64] = dataUrl.split(",");
       const mimeType = meta.split(":")[1].split(";")[0];
       setAttachedImage({ base64, mimeType, previewUrl: dataUrl, name: file.name });
     };
     reader.readAsDataURL(file);
-    // reset so same file can be re-selected
     e.target.value = "";
   };
 
@@ -94,6 +140,7 @@ export default function ChatArea({ conversationId, onConversationCreated, langua
     const imageToSend = attachedImage;
     setInput("");
     setAttachedImage(null);
+    if (isListening) stopVoice();
 
     let targetConversationId = conversationId;
 
@@ -110,7 +157,6 @@ export default function ChatArea({ conversationId, onConversationCreated, langua
     }
 
     if (targetConversationId) {
-      // Optimistic user message (show image preview if attached)
       const optimisticContent = imageToSend
         ? `${userMessage}\n\n![image](${imageToSend.previewUrl})`
         : userMessage;
@@ -134,6 +180,7 @@ export default function ChatArea({ conversationId, onConversationCreated, langua
 
       setIsStreaming(true);
       setStreamedContent("");
+      setStreamedTokens(0);
 
       try {
         const BASE = import.meta.env.BASE_URL;
@@ -156,6 +203,7 @@ export default function ChatArea({ conversationId, onConversationCreated, langua
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
+        let tokenCount = 0;
 
         while (true) {
           const { done, value } = await reader.read();
@@ -168,7 +216,11 @@ export default function ChatArea({ conversationId, onConversationCreated, langua
               try {
                 const data = JSON.parse(line.slice(6));
                 if (data.done) break;
-                if (data.content) setStreamedContent((prev) => prev + data.content);
+                if (data.content) {
+                  setStreamedContent((prev) => prev + data.content);
+                  tokenCount += data.content.split(/\s+/).length;
+                  setStreamedTokens(tokenCount);
+                }
               } catch {
                 // ignore partial parse errors
               }
@@ -193,7 +245,6 @@ export default function ChatArea({ conversationId, onConversationCreated, langua
   };
 
   const renderMessageContent = (msg: { role: string; content: string }) => {
-    // If content has an embedded data URL image (optimistic), render it
     const imageMatch = msg.content.match(/!\[image\]\((data:[^)]+)\)/);
     const textContent = msg.content.replace(/\n\n!\[image\]\(data:[^)]+\)/, "").trim();
 
@@ -217,67 +268,95 @@ export default function ChatArea({ conversationId, onConversationCreated, langua
     );
   };
 
-  // Welcome / empty state
-  if (!conversationId && !isLoading) {
-    return (
-      <div className="flex-1 flex flex-col items-center justify-center h-full p-8 text-center animate-in fade-in zoom-in duration-500">
-        <div className="w-20 h-20 rounded-2xl bg-primary/10 flex items-center justify-center text-primary mb-6 shadow-[0_0_40px_-10px_rgba(0,200,255,0.3)]">
-          <Zap size={40} />
-        </div>
-        <h2 className="text-3xl font-bold tracking-tight mb-2">{t.welcome}</h2>
-        <p className="text-muted-foreground max-w-md mb-10">{t.subtitle}</p>
-
-        {/* Image preview in welcome state */}
-        {attachedImage && (
-          <div className="mb-4 relative inline-block">
-            <img src={attachedImage.previewUrl} alt="preview" className="max-h-32 rounded-lg border border-primary/30" />
+  // Input bar used in both welcome and chat views
+  const InputBar = ({ welcome = false }: { welcome?: boolean }) => (
+    <div className={welcome ? "w-full max-w-2xl" : "max-w-4xl mx-auto"}>
+      {attachedImage && (
+        <div className="mb-2 flex items-center gap-2 px-1">
+          <div className="relative inline-block">
+            <img src={attachedImage.previewUrl} alt="preview" className="h-14 rounded-lg border border-primary/30 object-cover" />
             <button
               onClick={() => setAttachedImage(null)}
-              className="absolute -top-2 -right-2 bg-destructive text-destructive-foreground rounded-full p-0.5"
+              className="absolute -top-1.5 -right-1.5 bg-destructive text-destructive-foreground rounded-full p-0.5"
             >
-              <X size={12} />
+              <X size={11} />
             </button>
           </div>
-        )}
-
-        <div className="w-full max-w-2xl relative">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            className="hidden"
-            onChange={handleFileChange}
-          />
-          <Button
-            size="icon"
-            variant="ghost"
-            className="absolute left-2 top-2 h-10 w-10 rounded-lg text-muted-foreground hover:text-primary"
-            onClick={() => fileInputRef.current?.click()}
-            title={t.attach}
-          >
-            <Paperclip size={18} />
-          </Button>
-          <input
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder={t.placeholder}
-            className="w-full h-14 pl-14 pr-14 text-lg bg-sidebar/50 border border-border/50 focus:outline-none focus:ring-2 focus:ring-primary rounded-xl text-foreground placeholder:text-muted-foreground"
-          />
-          <Button
-            size="icon"
-            className="absolute right-2 top-2 h-10 w-10 rounded-lg"
-            onClick={handleSend}
-            disabled={!input.trim() && !attachedImage}
-          >
-            <Send size={18} />
-          </Button>
+          <span className="text-xs text-primary flex items-center gap-1 truncate max-w-xs">
+            <ImageIcon size={11} /> {attachedImage.name}
+          </span>
         </div>
-        {attachedImage && (
-          <p className="mt-2 text-xs text-primary flex items-center gap-1">
-            <ImageIcon size={12} /> {t.imageAttached}: {attachedImage.name}
-          </p>
-        )}
+      )}
+      <div className="relative">
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={handleFileChange}
+        />
+        {/* Attach */}
+        <Button
+          size="icon"
+          variant="ghost"
+          className="absolute left-2 top-2 h-10 w-10 rounded-lg text-muted-foreground hover:text-primary"
+          onClick={() => fileInputRef.current?.click()}
+          disabled={isStreaming}
+          title={t.attach}
+        >
+          <Paperclip size={17} />
+        </Button>
+        {/* Text input */}
+        <input
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          onKeyDown={handleKeyDown}
+          placeholder={isListening ? t.listening : (welcome ? t.placeholder : t.inputPlaceholder)}
+          disabled={isStreaming}
+          className={`w-full h-14 pl-14 pr-24 text-base bg-sidebar border border-border/50 focus:outline-none focus:ring-2 focus:ring-primary rounded-xl text-foreground placeholder:text-muted-foreground disabled:opacity-50 transition-all ${isListening ? "ring-2 ring-primary border-primary/60" : ""} ${welcome ? "shadow-xl bg-sidebar/50" : "shadow-2xl"}`}
+        />
+        {/* Mic */}
+        <Button
+          size="icon"
+          variant="ghost"
+          className={`absolute right-14 top-2 h-10 w-10 rounded-lg transition-colors ${isListening ? "text-primary animate-pulse" : "text-muted-foreground hover:text-primary"}`}
+          onClick={toggleVoice}
+          disabled={isStreaming}
+          title={isListening ? "Stop" : "Voice input"}
+        >
+          {isListening ? <MicOff size={17} /> : <Mic size={17} />}
+        </Button>
+        {/* Send */}
+        <Button
+          size="icon"
+          className="absolute right-2 top-2 h-10 w-10 rounded-lg"
+          onClick={handleSend}
+          disabled={(!input.trim() && !attachedImage) || isStreaming}
+        >
+          <Send size={17} />
+        </Button>
+      </div>
+    </div>
+  );
+
+  // Welcome state
+  if (!conversationId && !isLoading) {
+    return (
+      <div className="flex-1 flex flex-col items-center justify-center h-full p-8 text-center">
+        {/* Flash bolt */}
+        <div className="relative mb-6">
+          <div className="w-20 h-20 rounded-2xl bg-primary/10 flex items-center justify-center text-primary shadow-[0_0_60px_-10px_rgba(0,200,255,0.5)]">
+            <Zap size={40} />
+          </div>
+          <span className="absolute -top-2 -right-2 text-[9px] font-bold tracking-widest text-primary bg-primary/10 border border-primary/30 rounded-full px-1.5 py-0.5 uppercase">
+            Flash
+          </span>
+        </div>
+
+        <h2 className="text-3xl font-bold tracking-tight mb-2">{t.welcome}</h2>
+        <p className="text-muted-foreground max-w-md mb-10 text-sm">{t.subtitle}</p>
+
+        <InputBar welcome />
       </div>
     );
   }
@@ -308,13 +387,16 @@ export default function ChatArea({ conversationId, onConversationCreated, langua
 
           {isStreaming && (
             <div className="flex flex-col items-start animate-in fade-in">
-              <span className="text-xs font-medium text-primary uppercase tracking-wider mb-1">KENIA</span>
-              <div className="max-w-[85%] rounded-2xl px-5 py-4 bg-sidebar/50 text-foreground border border-primary/30 rounded-tl-sm shadow-[0_0_15px_-5px_rgba(0,200,255,0.2)]">
+              <div className="flex items-center gap-2 mb-1">
+                <span className="text-xs font-medium text-primary uppercase tracking-wider">KENIA</span>
+                <SpeedBadge tokensStreamed={streamedTokens} />
+              </div>
+              <div className="max-w-[85%] rounded-2xl px-5 py-4 bg-sidebar/50 text-foreground border border-primary/30 rounded-tl-sm shadow-[0_0_20px_-8px_rgba(0,200,255,0.3)]">
                 <div className="markdown-content prose dark:prose-invert max-w-none">
                   {streamedContent && (
                     <ReactMarkdown remarkPlugins={[remarkGfm]}>{streamedContent}</ReactMarkdown>
                   )}
-                  <span className="inline-block w-2 h-4 bg-primary ml-1 animate-pulse rounded-sm" />
+                  <span className="inline-block w-1.5 h-4 bg-primary ml-1 animate-pulse rounded-sm" />
                 </div>
               </div>
             </div>
@@ -324,59 +406,7 @@ export default function ChatArea({ conversationId, onConversationCreated, langua
 
       {/* Input bar */}
       <div className="absolute bottom-0 left-0 right-0 p-4 bg-gradient-to-t from-background via-background/95 to-transparent">
-        <div className="max-w-4xl mx-auto">
-          {/* Image preview strip */}
-          {attachedImage && (
-            <div className="mb-2 flex items-center gap-2 px-1">
-              <div className="relative inline-block">
-                <img src={attachedImage.previewUrl} alt="preview" className="h-14 rounded-lg border border-primary/30 object-cover" />
-                <button
-                  onClick={() => setAttachedImage(null)}
-                  className="absolute -top-1.5 -right-1.5 bg-destructive text-destructive-foreground rounded-full p-0.5"
-                >
-                  <X size={11} />
-                </button>
-              </div>
-              <span className="text-xs text-primary truncate max-w-xs">{attachedImage.name}</span>
-            </div>
-          )}
-
-          <div className="relative">
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*"
-              className="hidden"
-              onChange={handleFileChange}
-            />
-            <Button
-              size="icon"
-              variant="ghost"
-              className="absolute left-2 top-2 h-10 w-10 rounded-lg text-muted-foreground hover:text-primary"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={isStreaming}
-              title={t.attach}
-            >
-              <Paperclip size={18} />
-            </Button>
-            <input
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={handleKeyDown}
-              placeholder={t.inputPlaceholder}
-              disabled={isStreaming}
-              className="w-full h-14 pl-14 pr-14 text-lg bg-sidebar border border-border/50 focus:outline-none focus:ring-2 focus:ring-primary rounded-xl text-foreground placeholder:text-muted-foreground disabled:opacity-50"
-            />
-            <Button
-              size="icon"
-              className="absolute right-2 top-2 h-10 w-10 rounded-lg"
-              onClick={handleSend}
-              disabled={(!input.trim() && !attachedImage) || isStreaming}
-            >
-              <Send size={18} />
-            </Button>
-          </div>
-        </div>
+        <InputBar />
       </div>
     </div>
   );
