@@ -111,8 +111,33 @@
     @apply border-border;
   }
   body {
-    @apply font-sans antialiased bg-background text-foreground;
+    @apply font-sans antialiased text-foreground;
+    background: transparent;
   }
+}
+
+/* Glassmorphism — let the starfield bleed through */
+.bg-sidebar {
+  background-color: rgba(8, 12, 24, 0.75) !important;
+  backdrop-filter: blur(20px) saturate(1.4);
+  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+}
+
+.bg-background {
+  background-color: rgba(4, 6, 15, 0.5) !important;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.bg-sidebar\/50 {
+  background-color: rgba(8, 14, 28, 0.58) !important;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+/* Inputs readable on top of space */
+input, textarea {
+  background-color: rgba(10, 16, 32, 0.85) !important;
 }
 
 .typing-cursor::after {
