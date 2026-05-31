@@ -12,3 +12,9 @@ id = "vZQGhlVZJMcFiRuYx8IN_"
 uri = "file://kenia-cloudflare-full.tar.gz"
 type = "unspecified"
 title = "KENIA — Complete Cloudflare Deployment"
+
+[[outputs]]
+id = "Qry-31e0tXQP4GaaDeM1g"
+uri = "file://kenia-deploy.zip"
+type = "unspecified"
+title = "KENIA — Cloudflare Upload (ZIP)"
