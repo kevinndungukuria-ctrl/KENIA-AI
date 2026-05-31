@@ -1,0 +1,8 @@
+uploads = []
+generated = []
+
+[[outputs]]
+id = "3gay7vXZs5L_VdXzmSQk7"
+uri = "file://kenia-cloudflare.tar.gz"
+type = "unspecified"
+title = "KENIA — Cloudflare dist (tar.gz)"

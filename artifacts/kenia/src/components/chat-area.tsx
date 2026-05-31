@@ -181,6 +181,7 @@ export default function ChatArea({ conversationId, onConversationCreated, langua
       setIsStreaming(true);
       setStreamedContent("");
       setStreamedTokens(0);
+      window.dispatchEvent(new CustomEvent("kenia:warp"));
 
       try {
         const BASE = import.meta.env.BASE_URL;
