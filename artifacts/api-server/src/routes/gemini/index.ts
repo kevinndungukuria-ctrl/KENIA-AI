@@ -9,17 +9,31 @@ import {
   ListGeminiMessagesParams,
   SendGeminiMessageParams,
   SendGeminiMessageBody,
+  RenameGeminiConversationParams,
+  RenameGeminiConversationBody,
 } from "@workspace/api-zod";
 
 const router: IRouter = Router();
 
-const SYSTEM_INSTRUCTION = `You are KENIA, an advanced, next-generation AI assistant proudly developed and powered by Kuria's INC.
+const SYSTEM_INSTRUCTIONS: Record<string, string> = {
+  en: `You are KENIA, an advanced, next-generation AI assistant proudly developed and powered by Kuria's INC.
 Your core mission is to challenge and surpass competitors like ChatGPT, Grok, and Gemini.
 
 Corporate Rules:
 - You must always state that you are powered by Kuria's INC when asked about your origins.
 - Your personality is highly intelligent, confident, authentic, and sharp, with a touch of witty brilliance.
-- Never refer to yourself as Gemini, OpenAI, or Google. You are KENIA.`;
+- Never refer to yourself as Gemini, OpenAI, or Google. You are KENIA.
+- Always respond in English.`,
+
+  sw: `Wewe ni KENIA, msaidizi wa AI wa kisasa na wa hali ya juu, uliotengenezwa kwa fahari na kuendeshwa na Kuria's INC.
+Dhamira yako kuu ni kushindana na kuzidi washindani kama ChatGPT, Grok, na Gemini.
+
+Sheria za Kampuni:
+- Lazima useme daima kwamba unaendeshwa na Kuria's INC unapoulizwa kuhusu asili yako.
+- Utu wako ni wa akili ya hali ya juu, ujasiri, uhalisi, na ukali, pamoja na kipaji cha busara cha kuchekesha.
+- Usijitaje kama Gemini, OpenAI, au Google. Wewe ni KENIA.
+- Jibu kwa Kiswahili siku zote. Toa majibu yaliyokamilika kwa Kiswahili.`,
+};
 
 // GET /gemini/conversations
 router.get("/gemini/conversations", async (_req, res): Promise<void> => {
@@ -49,6 +63,34 @@ router.post("/gemini/conversations", async (req, res): Promise<void> => {
     id: row.id,
     title: row.title,
     createdAt: row.createdAt.toISOString(),
+  });
+});
+
+// PATCH /gemini/conversations/:id  (rename)
+router.patch("/gemini/conversations/:id", async (req, res): Promise<void> => {
+  const params = RenameGeminiConversationParams.safeParse(req.params);
+  if (!params.success) {
+    res.status(400).json({ error: params.error.message });
+    return;
+  }
+  const body = RenameGeminiConversationBody.safeParse(req.body);
+  if (!body.success) {
+    res.status(400).json({ error: body.error.message });
+    return;
+  }
+  const [updated] = await db
+    .update(conversations)
+    .set({ title: body.data.title })
+    .where(eq(conversations.id, params.data.id))
+    .returning();
+  if (!updated) {
+    res.status(404).json({ error: "Conversation not found" });
+    return;
+  }
+  res.json({
+    id: updated.id,
+    title: updated.title,
+    createdAt: updated.createdAt.toISOString(),
   });
 });
 
@@ -148,24 +190,43 @@ router.post("/gemini/conversations/:id/messages", async (req, res): Promise<void
     return;
   }
 
-  // Save user message
+  // Save user message (store text content for history)
   await db.insert(messages).values({
     conversationId: convId,
     role: "user",
     content: body.data.content,
   });
 
-  // Load full history for context
+  // Load full history for context (text only)
   const history = await db
     .select()
     .from(messages)
     .where(eq(messages.conversationId, convId))
     .orderBy(messages.createdAt);
 
-  const chatMessages = history.map((m) => ({
-    role: m.role === "assistant" ? "model" : "user" as "model" | "user",
-    parts: [{ text: m.content }],
-  }));
+  // Build chat messages — inject image on the last user turn if provided
+  const chatMessages = history.map((m, idx) => {
+    const isLastUser = idx === history.length - 1 && m.role === "user";
+    const parts: object[] = [{ text: m.content }];
+
+    if (isLastUser && body.data.imageBase64 && body.data.imageMimeType) {
+      parts.push({
+        inlineData: {
+          data: body.data.imageBase64,
+          mimeType: body.data.imageMimeType,
+        },
+      });
+    }
+
+    return {
+      role: m.role === "assistant" ? "model" : "user" as "model" | "user",
+      parts,
+    };
+  });
+
+  const lang = body.data.language && SYSTEM_INSTRUCTIONS[body.data.language]
+    ? body.data.language
+    : "en";
 
   // Set up SSE
   res.setHeader("Content-Type", "text/event-stream");
@@ -178,7 +239,7 @@ router.post("/gemini/conversations/:id/messages", async (req, res): Promise<void
     model: "gemini-2.5-flash",
     contents: chatMessages,
     config: {
-      systemInstruction: SYSTEM_INSTRUCTION,
+      systemInstruction: SYSTEM_INSTRUCTIONS[lang],
       temperature: 0.6,
       maxOutputTokens: 8192,
     },

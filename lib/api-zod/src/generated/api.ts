@@ -37,6 +37,24 @@ export const CreateGeminiConversationBody = zod.object({
 
 
 /**
+ * @summary Rename a conversation
+ */
+export const RenameGeminiConversationParams = zod.object({
+  "id": zod.coerce.number()
+})
+
+export const RenameGeminiConversationBody = zod.object({
+  "title": zod.string()
+})
+
+export const RenameGeminiConversationResponse = zod.object({
+  "id": zod.number(),
+  "title": zod.string(),
+  "createdAt": zod.coerce.date()
+})
+
+
+/**
  * @summary Get conversation with messages
  */
 export const GetGeminiConversationParams = zod.object({
@@ -90,7 +108,10 @@ export const SendGeminiMessageParams = zod.object({
 })
 
 export const SendGeminiMessageBody = zod.object({
-  "content": zod.string()
+  "content": zod.string(),
+  "language": zod.string().optional(),
+  "imageBase64": zod.string().nullish(),
+  "imageMimeType": zod.string().nullish()
 })
 
 

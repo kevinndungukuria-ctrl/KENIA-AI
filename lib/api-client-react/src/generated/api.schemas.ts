@@ -29,6 +29,15 @@ export interface GeminiConversationInput {
 
 export interface GeminiMessageInput {
   content: string;
+  language?: string;
+  /** @nullable */
+  imageBase64?: string | null;
+  /** @nullable */
+  imageMimeType?: string | null;
+}
+
+export interface GeminiConversationRename {
+  title: string;
 }
 
 export interface GeminiConversationWithMessages {
